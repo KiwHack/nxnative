@@ -36,18 +36,21 @@ jobs:
       - name: Download Game, Update, DLC and Keys
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          curl -fL "${{ github.event.inputs.base_game_url }}" -o ~/GameInput/base.nsz
+          curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.base_game_url }}" -o ~/GameInput/base.nsz
+          sleep 3
           if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            curl -fL "${{ github.event.inputs.update_url }}" -o ~/GameInput/update.nsz
+            curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.update_url }}" -o ~/GameInput/update.nsz
+            sleep 3
           fi
           if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
             i=1
             for url in ${{ github.event.inputs.dlc_url }}; do
-              curl -fL "$url" -o ~/GameInput/dlc_$i.nsz
+              curl -fL -A "Mozilla/5.0" "$url" -o ~/GameInput/dlc_$i.nsz
+              sleep 3
               i=$((i+1))
             done
           fi
-          curl -fL "${{ github.event.inputs.keys_url }}" -o ~/KeysInput/prod.keys
+          curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.keys_url }}" -o ~/KeysInput/prod.keys
 
       - name: Build Unsigned IPA
         run: |

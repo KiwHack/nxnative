@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       base_game_url:
-        description: 'ลิงก์โหลดตรงไฟล์เกมหลัก (.nsp / .nsz)'
+        description: 'ลิงก์ Gofile หรือ Direct Link ตัวเกมหลัก'
         required: true
       update_url:
-        description: 'ลิงก์โหลดตรงไฟล์อัปเดต (ถ้าไม่มีให้เว้นว่าง)'
+        description: 'ลิงก์ Gofile หรือ Direct Link ตัวอัปเดต (ถ้าไม่มีเว้นว่าง)'
         required: false
       dlc_url:
-        description: 'ลิงก์โหลดตรงไฟล์ DLC (ถ้ามีหลายไฟล์ให้เว้นวรรคคั่น)'
+        description: 'ลิงก์ Gofile หรือ Direct Link DLC (หลายอันเว้นวรรค)'
         required: false
       keys_url:
-        description: 'ลิงก์โหลดตรงไฟล์ prod.keys'
+        description: 'ลิงก์ Gofile หรือ Direct Link prod.keys'
         required: true
 
 jobs:
@@ -30,27 +30,38 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          brew install xcodegen zstd glslang
+          brew install xcodegen zstd glslang jq
           python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Download Game, Update, DLC and Keys
+      - name: Download Game, Update, DLC and Keys (Gofile Supported)
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.base_game_url }}" -o ~/GameInput/base.nsz
-          sleep 3
+          TOKEN=$(curl -s -X POST https://gofile.io | jq -r '.data.token')
+          
+          download_file() {
+            URL="$1"
+            OUT="$2"
+            if [[ "$URL" == *"gofile.io/d/"* ]]; then
+              CONTENT_ID=$(echo "$URL" | awk -F'/d/' '{print $2}' | cut -d'/' -f1)
+              DIRECT_URL=$(curl -s -H "Authorization: Bearer $TOKEN" "https://gofile.io" | jq -r '.data.children | to_entries[0].value.link')
+              curl -fL -H "Cookie: accountToken=$TOKEN" "$DIRECT_URL" -o "$OUT"
+            else
+              curl -fL -A "Mozilla/5.0" "$URL" -o "$OUT"
+            fi
+          }
+
+          download_file "${{ github.event.inputs.base_game_url }}" ~/GameInput/base.nsz
           if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.update_url }}" -o ~/GameInput/update.nsz
-            sleep 3
+            download_file "${{ github.event.inputs.update_url }}" ~/GameInput/update.nsz
           fi
           if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
             i=1
             for url in ${{ github.event.inputs.dlc_url }}; do
-              curl -fL -A "Mozilla/5.0" "$url" -o ~/GameInput/dlc_$i.nsz
-              sleep 3
+              download_file "$url" ~/GameInput/dlc_$i.nsz
               i=$((i+1))
             done
           fi
-          curl -fL -A "Mozilla/5.0" "${{ github.event.inputs.keys_url }}" -o ~/KeysInput/prod.keys
+          download_file "${{ github.event.inputs.keys_url }}" ~/KeysInput/prod.keys
 
       - name: Build Unsigned IPA
         run: |

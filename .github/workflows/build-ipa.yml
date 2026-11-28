@@ -32,6 +32,7 @@ jobs:
         run: |
           brew install xcodegen zstd glslang
           python3 -m pip install --break-system-packages requests lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+          git clone https://github.com ~/gfd
 
       - name: Download Game, Update, DLC and Keys from Gofile
         env:
@@ -41,21 +42,18 @@ jobs:
           KEYS_URL: ${{ github.event.inputs.keys_url }}
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          curl -fsSL https://githubusercontent.com -o ~/gofile-downloader.py
-
           if [ -n "$BASE_URL" ]; then
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $BASE_URL | tr -d '\r\n ')"
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $BASE_URL | tr -d '\r\n ')"
           fi
           if [ -n "$UPD_URL" ]; then
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $UPD_URL | tr -d '\r\n ')"
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $UPD_URL | tr -d '\r\n ')"
           fi
           for url in $DLC_URLS; do
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $url | tr -d '\r\n ')"
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $url | tr -d '\r\n ')"
           done
           if [ -n "$KEYS_URL" ]; then
-            GF_DOWNLOAD_DIR=~/KeysInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $KEYS_URL | tr -d '\r\n ')"
+            GF_DOWNLOAD_DIR=~/KeysInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $KEYS_URL | tr -d '\r\n ')"
           fi
-
           ls -lh ~/GameInput ~/KeysInput
 
       - name: Build Unsigned IPA

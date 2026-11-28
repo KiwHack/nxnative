@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       base_game_url:
-        description: 'ลิงก์ Gofile ตัวเกมหลัก'
+        description: 'ลิงก์ Pixeldrain ตัวเกมหลัก'
         required: true
       update_url:
-        description: 'ลิงก์ Gofile ตัวอัปเดต (ถ้าไม่มีเว้นว่าง)'
+        description: 'ลิงก์ Pixeldrain ตัวอัปเดต (ถ้าไม่มีเว้นว่าง)'
         required: false
       dlc_url:
-        description: 'ลิงก์ Gofile DLC (หลายอันเว้นวรรค)'
+        description: 'ลิงก์ Pixeldrain DLC (หลายอันเว้นวรรค)'
         required: false
       keys_url:
-        description: 'ลิงก์ Gofile prod.keys'
+        description: 'ลิงก์ Pixeldrain prod.keys'
         required: true
 
 jobs:
@@ -31,29 +31,34 @@ jobs:
       - name: Install Dependencies
         run: |
           brew install xcodegen zstd glslang
-          python3 -m pip install --break-system-packages requests lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
-          git clone https://github.com ~/gfd
+          python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Download Game, Update, DLC and Keys from Gofile
-        env:
-          BASE_URL: ${{ github.event.inputs.base_game_url }}
-          UPD_URL: ${{ github.event.inputs.update_url }}
-          DLC_URLS: ${{ github.event.inputs.dlc_url }}
-          KEYS_URL: ${{ github.event.inputs.keys_url }}
+      - name: Download Game, Update, DLC and Keys (Pixeldrain API)
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          if [ -n "$BASE_URL" ]; then
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $BASE_URL | tr -d '\r\n ')"
+          
+          dl_pd() {
+            RAW=$(echo "$1" | tr -d '\r\n ')
+            OUT="$2"
+            ID=$(echo "$RAW" | awk -F'/' '{print $NF}')
+            curl -fL "https://pixeldrain.com{ID}?download" \
+              -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" \
+              -H "Referer: https://pixeldrain.com{ID}" \
+              -o "$OUT"
+          }
+
+          dl_pd "${{ github.event.inputs.base_game_url }}" ~/GameInput/base.nsz
+          if [ -n "${{ github.event.inputs.update_url }}" ]; then
+            dl_pd "${{ github.event.inputs.update_url }}" ~/GameInput/update.nsz
           fi
-          if [ -n "$UPD_URL" ]; then
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $UPD_URL | tr -d '\r\n ')"
+          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
+            i=1
+            for url in ${{ github.event.inputs.dlc_url }}; do
+              dl_pd "$url" ~/GameInput/dlc_$i.nsz
+              i=$((i+1))
+            done
           fi
-          for url in $DLC_URLS; do
-            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $url | tr -d '\r\n ')"
-          done
-          if [ -n "$KEYS_URL" ]; then
-            GF_DOWNLOAD_DIR=~/KeysInput GF_INTERACTIVE=0 python3 ~/gfd/gofile-downloader.py "$(echo $KEYS_URL | tr -d '\r\n ')"
-          fi
+          dl_pd "${{ github.event.inputs.keys_url }}" ~/KeysInput/prod.keys
           ls -lh ~/GameInput ~/KeysInput
 
       - name: Build Unsigned IPA

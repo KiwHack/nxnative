@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       base_game_url:
-        description: 'ลิงก์ Gofile หรือ Direct Link ตัวเกมหลัก'
+        description: 'ลิงก์ Gofile ตัวเกมหลัก'
         required: true
       update_url:
-        description: 'ลิงก์ Gofile หรือ Direct Link ตัวอัปเดต (ถ้าไม่มีเว้นว่าง)'
+        description: 'ลิงก์ Gofile ตัวอัปเดต (ถ้าไม่มีเว้นว่าง)'
         required: false
       dlc_url:
-        description: 'ลิงก์ Gofile หรือ Direct Link DLC (หลายอันเว้นวรรค)'
+        description: 'ลิงก์ Gofile DLC (หลายอันเว้นวรรค)'
         required: false
       keys_url:
-        description: 'ลิงก์ Gofile หรือ Direct Link prod.keys'
+        description: 'ลิงก์ Gofile prod.keys'
         required: true
 
 jobs:
@@ -31,9 +31,9 @@ jobs:
       - name: Install Dependencies
         run: |
           brew install xcodegen zstd glslang
-          python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+          python3 -m pip install --break-system-packages requests lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Download Game, Update, DLC and Keys (Gofile Python Downloader)
+      - name: Download Game, Update, DLC and Keys from Gofile
         env:
           BASE_URL: ${{ github.event.inputs.base_game_url }}
           UPD_URL: ${{ github.event.inputs.update_url }}
@@ -41,37 +41,21 @@ jobs:
           KEYS_URL: ${{ github.event.inputs.keys_url }}
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          python3 - << 'EOF'
-          import os, json, urllib.request, subprocess
+          curl -fsSL https://githubusercontent.com -o ~/gofile-downloader.py
 
-          req = urllib.request.Request("https://gofile.io", method="POST")
-          with urllib.request.urlopen(req) as r:
-              token = json.loads(r.read().decode())["data"]["token"]
+          if [ -n "$BASE_URL" ]; then
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $BASE_URL | tr -d '\r\n ')"
+          fi
+          if [ -n "$UPD_URL" ]; then
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $UPD_URL | tr -d '\r\n ')"
+          fi
+          for url in $DLC_URLS; do
+            GF_DOWNLOAD_DIR=~/GameInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $url | tr -d '\r\n ')"
+          done
+          if [ -n "$KEYS_URL" ]; then
+            GF_DOWNLOAD_DIR=~/KeysInput GF_INTERACTIVE=0 python3 ~/gofile-downloader.py "$(echo $KEYS_URL | tr -d '\r\n ')"
+          fi
 
-          def download(url, out_path):
-              url = url.strip()
-              if not url:
-                  return
-              if "gofile.io/d/" in url:
-                  cid = url.split("/d/")[1].split("/")[0].strip()
-                  api_url = f"https://gofile.io{cid}?wt=4fd6sg89d7s6"
-                  req2 = urllib.request.Request(api_url, headers={"Authorization": f"Bearer {token}"})
-                  with urllib.request.urlopen(req2) as r2:
-                      data = json.loads(r2.read().decode())
-                  children = data["data"]["children"]
-                  first_key = next(iter(children))
-                  direct_url = children[first_key]["link"]
-                  print(f"Downloading Gofile {cid} -> {direct_url}")
-                  subprocess.run(["curl", "-fL", "-H", f"Cookie: accountToken={token}", direct_url, "-o", out_path], check=True)
-              else:
-                  subprocess.run(["curl", "-fL", "-A", "Mozilla/5.0", url, "-o", out_path], check=True)
-
-          download(os.environ.get("BASE_URL", ""), os.path.expanduser("~/GameInput/base.nsz"))
-          download(os.environ.get("UPD_URL", ""), os.path.expanduser("~/GameInput/update.nsz"))
-          for idx, u in enumerate(os.environ.get("DLC_URLS", "").split(), 1):
-              download(u, os.path.expanduser(f"~/GameInput/dlc_{idx}.nsz"))
-          download(os.environ.get("KEYS_URL", ""), os.path.expanduser("~/KeysInput/prod.keys"))
-          EOF
           ls -lh ~/GameInput ~/KeysInput
 
       - name: Build Unsigned IPA

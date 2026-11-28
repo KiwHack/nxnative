@@ -39,11 +39,13 @@ jobs:
           TOKEN=$(curl -s -X POST https://gofile.io | jq -r '.data.token')
           
           download_file() {
-            URL="$1"
+            URL=$(echo "$1" | tr -d '\r\n ')
             OUT="$2"
             if [[ "$URL" == *"gofile.io/d/"* ]]; then
               CONTENT_ID=$(echo "$URL" | awk -F'/d/' '{print $2}' | cut -d'/' -f1)
-              DIRECT_URL=$(curl -s -H "Authorization: Bearer $TOKEN" "https://gofile.io" | jq -r '.data.children | to_entries[0].value.link')
+              RESP=$(curl -s -H "Authorization: Bearer $TOKEN" "https://gofile.io")
+              DIRECT_URL=$(echo "$RESP" | jq -r '.data.children | to_entries[0].value.link')
+              echo "Downloading $CONTENT_ID -> $DIRECT_URL"
               curl -fL -H "Cookie: accountToken=$TOKEN" "$DIRECT_URL" -o "$OUT"
             else
               curl -fL -A "Mozilla/5.0" "$URL" -o "$OUT"
@@ -62,6 +64,7 @@ jobs:
             done
           fi
           download_file "${{ github.event.inputs.keys_url }}" ~/KeysInput/prod.keys
+          ls -lh ~/GameInput ~/KeysInput
 
       - name: Build Unsigned IPA
         run: |

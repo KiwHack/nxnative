@@ -1,4 +1,4 @@
-name: Build NXNative IPA (Auto-Patched)
+name: Build NXNative IPA
 
 on:
   workflow_dispatch:
@@ -18,71 +18,80 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
+    timeout-minutes: 300
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Xcode & Metal Toolchain
+      - name: Select Xcode 27.2+ & Metal Toolchain
         run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$XC"
           xcodebuild -version
+          sw_vers
+          df -h /
+          VER=$(xcodebuild -version | awk 'NR==1{print $2}')
+          if [ "$(printf '%s\n' 27.2 "$VER" | sort -V | head -n1)" != "27.2" ]; then
+            echo "::error::Xcode $VER เก่ากว่า 27.2 ที่ nxnative ต้องการ"
+            exit 1
+          fi
+          xcodebuild -showsdks | grep -q iphoneos || xcodebuild -downloadPlatform iOS
           xcodebuild -downloadComponent MetalToolchain || true
 
       - name: Install Dependencies
         run: |
           brew install xcodegen zstd glslang
+          command -v dotnet >/dev/null || brew install --cask dotnet-sdk
+          dotnet --version
+          python3 --version
           python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
       - name: Download Game, Update, DLC and Keys (Pixeldrain API)
+        env:
+          BASE_URL: ${{ github.event.inputs.base_game_url }}
+          UPDATE_URL: ${{ github.event.inputs.update_url }}
+          DLC_URL: ${{ github.event.inputs.dlc_url }}
+          KEYS_URL: ${{ github.event.inputs.keys_url }}
         run: |
+          set -euo pipefail
           mkdir -p ~/GameInput ~/KeysInput
-          
+
           dl_pd() {
             RAW=$(echo "$1" | tr -d '\r\n ')
-            OUT="$2"
-            ID=$(echo "$RAW" | awk -F'/' '{print $NF}')
-            curl -fL "https://pixeldrain.com{ID}?download" \
+            ID=$(echo "$RAW" | sed 's/[?#].*//' | awk -F'/' '{print $NF}')
+            echo "Downloading ID: $ID -> $2"
+            curl -fL --retry 3 --retry-delay 5 "https://pixeldrain.com/api/file/${ID}?download" \
               -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" \
-              -H "Referer: https://pixeldrain.com{ID}" \
-              -o "$OUT"
+              -o "$2"
           }
 
-          dl_pd "${{ github.event.inputs.base_game_url }}" ~/GameInput/base.nsz
-          if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            dl_pd "${{ github.event.inputs.update_url }}" ~/GameInput/update.nsz
+          dl_pd "$BASE_URL" ~/GameInput/base.nsz
+          if [ -n "$UPDATE_URL" ]; then
+            dl_pd "$UPDATE_URL" ~/GameInput/update.nsz
           fi
-          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
+          if [ -n "$DLC_URL" ]; then
             i=1
-            for url in ${{ github.event.inputs.dlc_url }}; do
+            for url in $DLC_URL; do
               dl_pd "$url" ~/GameInput/dlc_$i.nsz
               i=$((i+1))
             done
           fi
-          dl_pd "${{ github.event.inputs.keys_url }}" ~/KeysInput/prod.keys
+          dl_pd "$KEYS_URL" ~/KeysInput/prod.keys
           ls -lh ~/GameInput ~/KeysInput
+          df -h /
 
       - name: Build Unsigned IPA
         run: |
-          python3 scripts/build_ipa_from_nsp.py ~/GameInput -k ~/KeysInput/prod.keys
+          python3 scripts/build_ipa_from_nsp.py ~/GameInput -k ~/KeysInput/prod.keys -o "$GITHUB_WORKSPACE/NXNative-Game-Ready.ipa"
+          ls -lh "$GITHUB_WORKSPACE/NXNative-Game-Ready.ipa"
+          df -h /
 
-      - name: Inject Auto-Fix env.txt into IPA
-        run: |
-          mkdir -p ~/PatchIPA
-          IPA_FILE=$(ls ~/GameInput/*.ipa | head -n 1)
-          unzip -q "$IPA_FILE" -d ~/PatchIPA
-          cat << 'EOF' > ~/PatchIPA/Payload/DmIOS.app/env.txt
-          DM_ALIAS_SIZE=0xE0000000
-          DM_PSO_ARCHIVE=off
-          DM_OPMODE=0
-          DM_FPS_TARGET=60
-          DM_PRESENT_UPSCALE=standard
-          DM_PSO_MTL4=1
-          DM_NVN_SUB_MERGE=0
-          EOF
-          cd ~/PatchIPA && zip -qr "$IPA_FILE" Payload
-
-      - name: Upload Ready-to-Install IPA
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: NXNative-Game-Ready
-          path: ~/GameInput/*
+          path: NXNative-Game-Ready.ipa
+          compression-level: 0
+          retention-days: 3

@@ -30,40 +30,48 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          brew install xcodegen zstd glslang jq
+          brew install xcodegen zstd glslang
           python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Download Game, Update, DLC and Keys (Gofile Supported)
+      - name: Download Game, Update, DLC and Keys (Gofile Python Downloader)
+        env:
+          BASE_URL: ${{ github.event.inputs.base_game_url }}
+          UPD_URL: ${{ github.event.inputs.update_url }}
+          DLC_URLS: ${{ github.event.inputs.dlc_url }}
+          KEYS_URL: ${{ github.event.inputs.keys_url }}
         run: |
           mkdir -p ~/GameInput ~/KeysInput
-          TOKEN=$(curl -s -X POST https://gofile.io | jq -r '.data.token')
-          
-          download_file() {
-            URL=$(echo "$1" | tr -d '\r\n ')
-            OUT="$2"
-            if [[ "$URL" == *"gofile.io/d/"* ]]; then
-              CONTENT_ID=$(echo "$URL" | awk -F'/d/' '{print $2}' | cut -d'/' -f1)
-              RESP=$(curl -s -H "Authorization: Bearer $TOKEN" "https://gofile.io")
-              DIRECT_URL=$(echo "$RESP" | jq -r '.data.children | to_entries[0].value.link')
-              echo "Downloading $CONTENT_ID -> $DIRECT_URL"
-              curl -fL -H "Cookie: accountToken=$TOKEN" "$DIRECT_URL" -o "$OUT"
-            else
-              curl -fL -A "Mozilla/5.0" "$URL" -o "$OUT"
-            fi
-          }
+          python3 - << 'EOF'
+          import os, json, urllib.request, subprocess
 
-          download_file "${{ github.event.inputs.base_game_url }}" ~/GameInput/base.nsz
-          if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            download_file "${{ github.event.inputs.update_url }}" ~/GameInput/update.nsz
-          fi
-          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
-            i=1
-            for url in ${{ github.event.inputs.dlc_url }}; do
-              download_file "$url" ~/GameInput/dlc_$i.nsz
-              i=$((i+1))
-            done
-          fi
-          download_file "${{ github.event.inputs.keys_url }}" ~/KeysInput/prod.keys
+          req = urllib.request.Request("https://gofile.io", method="POST")
+          with urllib.request.urlopen(req) as r:
+              token = json.loads(r.read().decode())["data"]["token"]
+
+          def download(url, out_path):
+              url = url.strip()
+              if not url:
+                  return
+              if "gofile.io/d/" in url:
+                  cid = url.split("/d/")[1].split("/")[0].strip()
+                  api_url = f"https://gofile.io{cid}?wt=4fd6sg89d7s6"
+                  req2 = urllib.request.Request(api_url, headers={"Authorization": f"Bearer {token}"})
+                  with urllib.request.urlopen(req2) as r2:
+                      data = json.loads(r2.read().decode())
+                  children = data["data"]["children"]
+                  first_key = next(iter(children))
+                  direct_url = children[first_key]["link"]
+                  print(f"Downloading Gofile {cid} -> {direct_url}")
+                  subprocess.run(["curl", "-fL", "-H", f"Cookie: accountToken={token}", direct_url, "-o", out_path], check=True)
+              else:
+                  subprocess.run(["curl", "-fL", "-A", "Mozilla/5.0", url, "-o", out_path], check=True)
+
+          download(os.environ.get("BASE_URL", ""), os.path.expanduser("~/GameInput/base.nsz"))
+          download(os.environ.get("UPD_URL", ""), os.path.expanduser("~/GameInput/update.nsz"))
+          for idx, u in enumerate(os.environ.get("DLC_URLS", "").split(), 1):
+              download(u, os.path.expanduser(f"~/GameInput/dlc_{idx}.nsz"))
+          download(os.environ.get("KEYS_URL", ""), os.path.expanduser("~/KeysInput/prod.keys"))
+          EOF
           ls -lh ~/GameInput ~/KeysInput
 
       - name: Build Unsigned IPA
